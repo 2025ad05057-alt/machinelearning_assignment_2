@@ -43,7 +43,7 @@ sorting in agriculture, where manual inspection is slow and inconsistent.
 
 ## c. GitHub Repository Link
 
-`<add your GitHub repository URL here after pushing>`
+`(https://github.com/2025ad05057-alt/machinelearning_assignment_2/edit/main/README.md)`
 
 > The repository contains the complete source code, `requirements.txt`,
 > this `README.md`, the test data (`test_data.csv`) and the `model/` folder
