@@ -4,28 +4,25 @@ Train and persist five classification models on the UCI Dry Bean dataset.
 Run from the project root:
     python model/train_models.py
 
-Outputs (written to the ``model/`` directory):
-    - scaler.joblib             StandardScaler fitted on the training split
-    - label_encoder.joblib      LabelEncoder for the 7 bean classes
-    - metadata.joblib           feature names, target name, class labels
-    - logistic_regression.joblib
-    - decision_tree.joblib
-    - knn.joblib
-    - naive_bayes.joblib
-    - random_forest.joblib
-    - metrics.json              evaluation metrics for every model
+Outputs (written to the model/ directory):
+    scaler.joblib             StandardScaler fitted on the training split
+    label_encoder.joblib      LabelEncoder for the 7 bean classes
+    metadata.joblib           feature names, target name, class labels
+    logistic_regression.joblib
+    decision_tree.joblib
+    knn.joblib
+    naive_bayes.joblib
+    random_forest.joblib
+    metrics.json              evaluation metrics for every model
 
-It also writes ``test_data.csv`` to the project root. That file is the
-hold-out split which the Streamlit app consumes for evaluation.
+It also writes test_data.csv to the project root. That file is the hold-out
+split which the Streamlit app consumes for evaluation.
 """
-
-from __future__ import annotations
 
 import json
 import os
 
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -49,28 +46,32 @@ DATA_CSV = os.path.join(ROOT, "dry_bean_dataset.csv")
 TEST_CSV = os.path.join(ROOT, "test_data.csv")
 TARGET = "Class"
 RANDOM_STATE = 42
-
-MODELS = {
-    "Logistic Regression": LogisticRegression(max_iter=2000, C=1.0, random_state=RANDOM_STATE),
-    "Decision Tree": DecisionTreeClassifier(max_depth=12, random_state=RANDOM_STATE),
-    "kNN": KNeighborsClassifier(n_neighbors=11),
-    "Naive Bayes": GaussianNB(),
-    "Random Forest": RandomForestClassifier(
-        n_estimators=300, max_depth=None, n_jobs=-1, random_state=RANDOM_STATE
-    ),
-}
-
-# Short file names used to persist each fitted estimator.
-FILE_NAMES = {
-    "Logistic Regression": "logistic_regression.joblib",
-    "Decision Tree": "decision_tree.joblib",
-    "kNN": "knn.joblib",
-    "Naive Bayes": "naive_bayes.joblib",
-    "Random Forest": "random_forest.joblib",
-}
+METRIC_KEYS = ["Accuracy", "AUC", "Precision", "Recall", "F1", "MCC"]
 
 
-def compute_metrics(y_true, y_pred, y_proba) -> dict:
+def build_models():
+    """Return the five classifiers to train, keyed by display name."""
+    return {
+        "Logistic Regression": LogisticRegression(
+            max_iter=2000, C=1.0, random_state=RANDOM_STATE
+        ),
+        "Decision Tree": DecisionTreeClassifier(
+            max_depth=12, random_state=RANDOM_STATE
+        ),
+        "kNN": KNeighborsClassifier(n_neighbors=11),
+        "Naive Bayes": GaussianNB(),
+        "Random Forest": RandomForestClassifier(
+            n_estimators=300, max_depth=None, n_jobs=-1, random_state=RANDOM_STATE
+        ),
+    }
+
+
+def file_name_for(model_name):
+    """Return the joblib file name used to persist a given model."""
+    return model_name.lower().replace(" ", "_") + ".joblib"
+
+
+def compute_metrics(y_true, y_pred, y_proba):
     """Return the six required metrics for a multiclass problem."""
     return {
         "Accuracy": accuracy_score(y_true, y_pred),
@@ -82,62 +83,96 @@ def compute_metrics(y_true, y_pred, y_proba) -> dict:
     }
 
 
-def main() -> None:
-    df = pd.read_csv(DATA_CSV)
-    feature_names = [c for c in df.columns if c != TARGET]
+class DryBeanModelTrainer:
+    """Load the dataset, train every model and save all artifacts."""
 
-    X = df[feature_names].values
-    encoder = LabelEncoder()
-    y = encoder.fit_transform(df[TARGET].values)
+    def __init__(self, data_csv=DATA_CSV, out_dir=HERE, test_csv=TEST_CSV):
+        self.data_csv = data_csv
+        self.out_dir = out_dir
+        self.test_csv = test_csv
+        self.models = build_models()
+        self.encoder = LabelEncoder()
+        self.scaler = StandardScaler()
+        self.feature_names = []
+        self.metrics = {}
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE
-    )
+    def load_data(self):
+        """Read the CSV and split into feature matrix X and encoded labels y."""
+        df = pd.read_csv(self.data_csv)
+        self.feature_names = [c for c in df.columns if c != TARGET]
+        X = df[self.feature_names].values
+        y = self.encoder.fit_transform(df[TARGET].values)
+        return X, y
 
-    scaler = StandardScaler().fit(X_train)
-    X_train_s = scaler.transform(X_train)
-    X_test_s = scaler.transform(X_test)
+    def split_and_scale(self, X, y):
+        """Stratified 80/20 split, then standardise using train statistics."""
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE
+        )
+        self.scaler.fit(X_train)
+        return (
+            self.scaler.transform(X_train),
+            self.scaler.transform(X_test),
+            y_train,
+            y_test,
+            X_test,
+        )
 
-    metrics = {}
-    for name, model in MODELS.items():
-        model.fit(X_train_s, y_train)
-        y_pred = model.predict(X_test_s)
-        y_proba = model.predict_proba(X_test_s)
-        metrics[name] = compute_metrics(y_test, y_pred, y_proba)
-        joblib.dump(model, os.path.join(HERE, FILE_NAMES[name]))
-        print(f"Trained {name:<20} accuracy={metrics[name]['Accuracy']:.4f}")
+    def train(self, X_train, y_train, X_test, y_test):
+        """Fit every model, record metrics and persist each estimator."""
+        for name, model in self.models.items():
+            model.fit(X_train, y_train)
+            y_pred = model.predict(X_test)
+            y_proba = model.predict_proba(X_test)
+            self.metrics[name] = compute_metrics(y_test, y_pred, y_proba)
+            joblib.dump(model, os.path.join(self.out_dir, file_name_for(name)))
+            print(f"Trained {name:<20} accuracy={self.metrics[name]['Accuracy']:.4f}")
 
-    joblib.dump(scaler, os.path.join(HERE, "scaler.joblib"))
-    joblib.dump(encoder, os.path.join(HERE, "label_encoder.joblib"))
-    joblib.dump(
-        {
-            "feature_names": feature_names,
-            "target": TARGET,
-            "classes": list(encoder.classes_),
-            "file_names": FILE_NAMES,
-        },
-        os.path.join(HERE, "metadata.joblib"),
-    )
+    def save_artifacts(self):
+        """Persist scaler, encoder, metadata and metrics."""
+        joblib.dump(self.scaler, os.path.join(self.out_dir, "scaler.joblib"))
+        joblib.dump(self.encoder, os.path.join(self.out_dir, "label_encoder.joblib"))
+        joblib.dump(
+            {
+                "feature_names": self.feature_names,
+                "target": TARGET,
+                "classes": list(self.encoder.classes_),
+                "file_names": {n: file_name_for(n) for n in self.models},
+            },
+            os.path.join(self.out_dir, "metadata.joblib"),
+        )
+        with open(os.path.join(self.out_dir, "metrics.json"), "w") as fh:
+            json.dump(self.metrics, fh, indent=2)
 
-    with open(os.path.join(HERE, "metrics.json"), "w") as fh:
-        json.dump(metrics, fh, indent=2)
+    def save_test_data(self, X_test_raw, y_test):
+        """Write the unscaled hold-out split as test_data.csv for the app."""
+        test_df = pd.DataFrame(X_test_raw, columns=self.feature_names)
+        test_df[TARGET] = self.encoder.inverse_transform(y_test)
+        test_df.to_csv(self.test_csv, index=False)
+        print(f"\nSaved {len(test_df)} rows to {self.test_csv}")
 
-    # Persist the hold-out split (original, unscaled feature values + label)
-    # so it can be uploaded to the Streamlit app for evaluation.
-    test_df = pd.DataFrame(X_test, columns=feature_names)
-    test_df[TARGET] = encoder.inverse_transform(y_test)
-    test_df.to_csv(TEST_CSV, index=False)
-    print(f"\nSaved {len(test_df)} rows to {TEST_CSV}")
+    def print_comparison_table(self):
+        """Print the metrics comparison table to the console."""
+        print("\n=== Comparison Table ===")
+        header = f"{'Model':<20}" + "".join(f"{k:>12}" for k in METRIC_KEYS)
+        print(header)
+        for name, m in self.metrics.items():
+            row = f"{name:<20}" + "".join(f"{m[k]:>12.4f}" for k in METRIC_KEYS)
+            print(row)
 
-    # Pretty comparison table in the console.
-    print("\n=== Comparison Table ===")
-    header = f"{'Model':<20}" + "".join(f"{m:>12}" for m in
-                                        ["Accuracy", "AUC", "Precision", "Recall", "F1", "MCC"])
-    print(header)
-    for name, m in metrics.items():
-        row = f"{name:<20}" + "".join(f"{m[k]:>12.4f}" for k in
-                                      ["Accuracy", "AUC", "Precision", "Recall", "F1", "MCC"])
-        print(row)
+    def run(self):
+        """Execute the full training pipeline end to end."""
+        X, y = self.load_data()
+        X_train, X_test, y_train, y_test, X_test_raw = self.split_and_scale(X, y)
+        self.train(X_train, y_train, X_test, y_test)
+        self.save_artifacts()
+        self.save_test_data(X_test_raw, y_test)
+        self.print_comparison_table()
+
+
+def main():
+    trainer = DryBeanModelTrainer()
+    trainer.run()
 
 
 if __name__ == "__main__":
