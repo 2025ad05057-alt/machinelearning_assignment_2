@@ -123,7 +123,7 @@ python model/train_models.py
 streamlit run app.py
 ```
 
-Then open the local URL Streamlit prints (usually <http://localhost:8501>).
+Then open the local URL Streamlit prints.
 
 ---
 
@@ -141,7 +141,7 @@ Then open the local URL Streamlit prints (usually <http://localhost:8501>).
 
 ## Live Streamlit App Link
 
-`<add your Streamlit Community Cloud URL here after deployment>`
+`(https://machinelearningassignment2git-ff5gd7wqlshfgso9pddzyk.streamlit.app/)`
 
 ---
 
